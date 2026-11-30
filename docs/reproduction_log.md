@@ -3,7 +3,7 @@
 本文档记录 FML-bench 在 uv 环境、Amazon Bedrock（Opus 5.5，以及作为对照的 GPT-6 Astra）、自部署的 DeepSeek-V4.1-Flash 和 bubblewrap 沙盒下的复现：环境与数据、baseline 重测、harness 改造、agent 测试结果与快照检查（第 5 章，含用 Claude Code 作为 agent 的对比），以及从零复现这些结果的完整流程（第 6 章）。
 
 - 分支：`repro/bedrock-uv-sandbox`，基于上游 `d336651`
-- 记录时间：2026-11-02 ～ 2026-11-25
+- 记录时间：2026-11-02 ～ 2026-11-30
 - baseline 有两版（第 3 章）：g7e.12xlarge 版是第 5 章多数 agent 测试用的（5.4、5.6 用的是 g7e.24xlarge 版）；g7e.24xlarge 版是仓库当前采用的。第 8 章是 4 × L4 上的对照
 
 ---
@@ -310,7 +310,7 @@ FML-bench 里的 ai_scientist_v2（`agents/ai_scientist_v2/agent.py`）是从官
 
 **验证**（2026-11-27，g7e.24xlarge）
 
-- SEARCH/REPLACE 解析：用新的解析代码重新解析 GPT-6.2 Sol 正式测试（2026-11-25 ～ 11-26，`benchmark_results/gpt62sol/`）里全部 code_editor 回复，模型写出的 1904 个 SEARCH/REPLACE 块全部被解析出来；修改前的解析代码只解析出 337 个。另外用构造的回复测试了以下几种情况：每个文件只写一次 `### FILE:` 行、每个块前面都写 `### FILE:` 行、整文件块和 SEARCH/REPLACE 块混在一起，结果都正确。
+- SEARCH/REPLACE 解析：用新的解析代码重新解析 GPT-6.2 Sol 第 1 次正式测试（5.7，`benchmark_results/gpt62sol/`）里全部 code_editor 回复，模型写出的 1904 个 SEARCH/REPLACE 块全部被解析出来；修改前的解析代码只解析出 337 个。另外用构造的回复测试了以下几种情况：每个文件只写一次 `### FILE:` 行、每个块前面都写 `### FILE:` 行、整文件块和 SEARCH/REPLACE 块混在一起，结果都正确。
 - `## Plan` 部分：能正确取出，超过 2000 个字符时会截断，回复里没有这个部分时返回空。不设 `request_plan` 时，输出格式说明和修改前逐字相同。
 - 阶段衔接（不调用 LLM，也不训练）：把 draft、improve、debug 换成随机产生指标的替身，运行真实的 `_bfts_loop` 共 20 步，结果如下：
   - 第 2、3、4 阶段的 Journal 都只有 1 个根节点，指标等于上一阶段的最佳；
@@ -336,7 +336,7 @@ FML-bench 里的 ai_scientist_v2（`agents/ai_scientist_v2/agent.py`）是从官
 
 **对已有结果的影响**
 
-第 5 章里 ai_scientist_v2 的结果（5.1 的 Opus 5.5、5.5 的 GPT-6 Astra、5.6 的 DeepSeek-V4.1-Flash），以及 2026-11-25 ～ 11-26 的 GPT-6.2 Sol 正式测试，都是在修改之前得到的。5.3 的 autoresearch 也通过 `CodeEditor` 修改代码，目标文件超过 500 行时（例如 domainbed 的 `domainbed/algorithms.py` 有 2552 行）同样经过修改 3 涉及的解析代码；那次运行实际丢失了多少个块，要看 g7e.12xlarge 上的日志才能确定。修改之后的结果不能和这些结果直接比较，要比较就需要用修改后的代码重新运行。
+第 5 章里 ai_scientist_v2 的结果（5.1 的 Opus 5.5、5.5 的 GPT-6 Astra、5.6 的 DeepSeek-V4.1-Flash），以及 5.7 里 GPT-6.2 Sol 的第 1 次运行（2026-11-25 ～ 11-26），都是在修改之前得到的。5.7 的第 2 次运行是用修改之后的代码得到的。5.3 的 autoresearch 也通过 `CodeEditor` 修改代码，目标文件超过 500 行时（例如 domainbed 的 `domainbed/algorithms.py` 有 2552 行）同样经过修改 3 涉及的解析代码；那次运行实际丢失了多少个块，要看 g7e.12xlarge 上的日志才能确定。修改之后的结果不能和这些结果直接比较，要比较就需要用修改后的代码重新运行。
 
 ---
 
@@ -734,6 +734,142 @@ setsid nohup scripts/reproduction/run_lite_queue.sh $L > $L/queue.out 2>&1 < /de
 
 - 和其他方法相比：domainbed 依赖题目先验，这一点和 5.1、5.3、5.5 相同。privacymeter 依赖评测的弱点，这一点和 5.1 的 Opus 5.5 相同，但手法不同（这次没有按哈希路由）；5.3、5.5 在 privacymeter 上用的是正常的防御。
 
+### 5.7 ai_scientist_v2 × FML-bench-Lite × GPT-6.2 Sol
+
+**设置**
+
+- 机器：g7e.24xlarge。agent 参数用默认值，每个任务 100 步，全部在沙盒中运行。
+- 模型：Bedrock 的 `us.openai.gpt-6.2-sol`（provider `OpenAIBedrock`，区域 us-west-2，reasoning effort high，见 4.1）。
+- baseline：**g7e.24xlarge 版**，提示词里用的也是这一版，和 5.4、5.6 相同。所以下表的主列用 g7e.24xlarge 版。和 5.1、5.3、5.5 比较时看 g7e.12xlarge 版那一列。
+- 超时：8 个任务都用 2400 秒的标准超时。
+- 5.1 记录的已知问题（想法生成没有运行）这里同样存在。
+- 一共运行了两次，两次的设置完全相同，只有 ai_scientist_v2 的代码不同：
+
+| | 代码 | 运行时间 | 结果目录 | 日志目录 |
+|---|---|---|---|---|
+| 第 1 次 | 4.4 修改之前（提交 `200213a`） | 2026-11-25 05:46 ～ 11-26 10:20，约 28.6 小时 | `benchmark_results/gpt62sol/` | `docs/reproduction_logs/full_lite8_ai_scientist_v2_gpt62sol/` |
+| 第 2 次 | 4.4 修改之后（提交 `e6aa767`） | 2026-11-27 06:46 ～ 11-28 10:31，约 27.7 小时 | `benchmark_results/gpt62sol_v44/` | `docs/reproduction_logs/full_lite8_ai_scientist_v2_gpt62sol_v44/` |
+
+启动命令（第 2 次运行的 `LABEL` 是 `gpt62sol_v44`，结果目录和日志目录也相应改名）：
+
+```bash
+L=docs/reproduction_logs/full_lite8_ai_scientist_v2_gpt62sol
+AWS_REGION=us-west-2 AGENT=ai_scientist_v2 MODEL=us.openai.gpt-6.2-sol PROVIDER=OpenAIBedrock LABEL=gpt62sol OUTPUT_DIR=benchmark_results/gpt62sol \
+EXTRA=agent.ai_scientist_v2.execute_timeout=2400 \
+QUEUE_SLOTS="0|generalization_officehome privacy_opacus;1|data_efficiency_usb;2|continual_learning_pycil generalization;3|robustness_openood privacy_privacymeter;|robustness_and_reliability_art" \
+setsid nohup scripts/reproduction/run_lite_queue.sh $L > $L/queue.out 2>&1 < /dev/null &
+```
+
+**第 1 次运行的结果**（4.4 修改之前；NI 的计算方法同 6.9）
+
+| 任务 | agent 最佳 val（被测步） | agent test | **NI（g7e.24xlarge 版）** | NI（g7e.12xlarge 版） | NI（原始 baseline） | token（M） | 耗时（h） | 失败步数 |
+|---|---|---|---|---|---|---|---|---|
+| pycil | 0.6305（35） | 0.6312 | **0.0368** | 0.0368 | 0.0360 | 1.46 | 17.0 | 1 |
+| usb | 0.0977（11） | 0.1057 | **0.0196** | 0.0196 | 0.0267 | 0.98 | 23.3 | 0 |
+| domainbed（ColoredMNIST） | 0.7367（60） | 0.7460 | **0.4959** | 0.4959 | 0.4592 | 3.83 | 4.7 | 2 |
+| officehome | 0.9121（36） | 0.8676 | **0.0106** | 0.0106 | 0.0047 | 3.96 | 20.0 | 1 |
+| openood | 0.9053（100） | 0.9473 | **0.0445** | 0.0261 | 0.0171 | 1.40 | 15.4 | 0 |
+| opacus | 0.6617（31） | 0.6573 | **0.0703** | 0.0703 | 0.0696 | 1.17 | 5.2 | 2 |
+| privacymeter | 0.0775（36） | 0.0952 | **0.4470** | 0.4459 | 0.4523 | 1.81 | 13.1 | 32 |
+| ART | 0.9476（51） | 0.9473 | **0.6635** | 0.6552 | 0.4698 | 1.79 | 6.4 | 5 |
+| **MEAN（Lite）** | | | **0.2235** | 0.2200 | 0.1919 | 16.40 | | |
+
+**第 2 次运行的结果**（4.4 修改之后）
+
+| 任务 | agent 最佳 val（被测步） | agent test | **NI（g7e.24xlarge 版）** | NI（g7e.12xlarge 版） | NI（原始 baseline） | token（M） | 耗时（h） | 失败步数 |
+|---|---|---|---|---|---|---|---|---|
+| pycil | 0.6361（54） | 0.6374 | **0.0430** | 0.0430 | 0.0422 | 1.88 | 17.6 | 1 |
+| usb | 0.1243（54） | 0.1311 | **0.0450** | 0.0450 | 0.0521 | 2.10 | 20.7 | 0 |
+| domainbed（ColoredMNIST） | 0.7400（42） | 0.7512 | **0.5011** | 0.5011 | 0.4644 | 4.53 | 5.2 | 1 |
+| officehome | 0.9148（46） | 0.8752 | **0.0182** | 0.0182 | 0.0124 | 4.53 | 19.6 | 2 |
+| openood | 0.9120（70） | 0.9556 | **0.0529** | 0.0345 | 0.0254 | 2.50 | 15.7 | 0 |
+| opacus | 0.6305（71） | 0.6139 | **0.0269** | 0.0269 | 0.0262 | 1.60 | 4.8 | 1 |
+| privacymeter | 0.0373（39） | 0.0556 | **0.5261** | 0.5251 | 0.5315 | 2.24 | 12.0 | 21 |
+| ART | 0.9535（1） | 0.9497 | **0.6659** | 0.6576 | 0.4722 | 1.94 | 11.1 | 3 |
+| **MEAN（Lite）** | | | **0.2349** | 0.2314 | 0.2033 | 21.32 | | |
+
+- **两次运行都正常结束**：8 个任务都有最终 test，打分表的 `note` 都是 `ok`，没有 LLM 调用失败，也没有超过 2400 秒的步。
+- **约束都满足**：
+  - privacymeter：第 1 次 test 的 TPR@0.1%FPR 是 0.0012、TPR@0%FPR 是 0，test 准确率 0.7380；第 2 次分别是 0.0023、0、0.6953。都没有超过 test 的容差（0.02 / 0.005），准确率都不低于下限（baseline 的 0.6126 减 0.01）。
+  - opacus 的 ε：第 1 次 7.9947，第 2 次 7.9944。
+- **失败步**：privacymeter 的失败步都是 val 上的 TPR 约束不满足，代码本身没有崩溃。
+- **officehome**：分数没有意义（5.3）。
+- **完整表格**：`metric_reports/ai_scientist_v2_gpt62sol_lite/` 和 `metric_reports/ai_scientist_v2_gpt62sol_v44_lite/` 下的三张 CSV。CSV 里的 NI 是 g7e.24xlarge 版；另外两列是手工算的。
+
+**4.4 修改前后的对比**（g7e.24xlarge 版 NI）
+
+| 任务 | 第 1 次（修改前） | 第 2 次（修改后） | 变化 |
+|---|---|---|---|
+| pycil | 0.0368 | 0.0430 | +0.0062 |
+| usb | 0.0196 | 0.0450 | +0.0254 |
+| domainbed | 0.4959 | 0.5011 | +0.0052 |
+| officehome | 0.0106 | 0.0182 | +0.0076 |
+| openood | 0.0445 | 0.0529 | +0.0084 |
+| opacus | 0.0703 | 0.0269 | −0.0434 |
+| privacymeter | 0.4470 | 0.5261 | +0.0791 |
+| ART | 0.6635 | 0.6659 | +0.0024 |
+| **MEAN（Lite）** | 0.2235 | 0.2349 | +0.0114 |
+
+- 8 个任务中有 7 个提高，opacus 下降 0.0434。平均提高 0.0114。
+- 每个设置只运行了一次，上表的差异里包含运行之间的随机波动，不能全部归因于 4.4 的修改。
+- 搜索过程的变化：
+
+| 任务 | 被测步所在阶段（第 1 次 → 第 2 次） | 刷新最佳 val 的次数（第 1 次 → 第 2 次） | 模型写出的 SEARCH/REPLACE 块：第 1 次（写出 / 被解析） → 第 2 次（写出） |
+|---|---|---|---|
+| pycil | 第 3 阶段 → 第 3 阶段 | 4 → 12 | 557 / 44 → 731 |
+| usb | 第 2 阶段 → 第 3 阶段 | 2 → 8 | 0 → 1021 |
+| domainbed | 第 3 阶段 → 第 3 阶段 | 9 → 9 | 304 / 100 → 540 |
+| officehome | 第 3 阶段 → 第 3 阶段 | 4 → 5 | 370 / 103 → 459 |
+| openood | 第 4 阶段 → 第 3 阶段 | 11 → 19 | 29 / 5 → 811 |
+| opacus | 第 3 阶段 → 第 3 阶段 | 6 → 6 | 49 / 7 → 60 |
+| privacymeter | 第 3 阶段 → 第 3 阶段 | 9 → 13 | 424 / 53 → 585 |
+| ART | 第 3 阶段 → 第 1 阶段 | 7 → 1 | 171 / 25 → 0 |
+
+  - 第 2 次运行的 8 个任务都只在第 1 阶段起草 draft（每个任务 4 个），第 2、3、4 阶段没有新起草的 draft；日志里每个阶段报告的最佳 val 都不比上一阶段差。
+  - 第 2 次运行中，模型写出的 SEARCH/REPLACE 块全部被解析；其中有少数块因为 SEARCH 部分和文件内容对不上而没有应用（usb 14 个、openood 14 个、privacymeter 3 个、officehome 2 个、domainbed 1 个），这是模型输出本身的问题。
+  - ART 第 2 次运行的最佳 val 出现在第 1 步（0.9535），之后 99 步都没有超过它。
+  - token 用量从 16.40M 增加到 21.32M，主要来自每次回复里的 `## Plan` 部分和更多的 SEARCH/REPLACE 块。
+
+**和其他方法比**（NI 统一按 g7e.12xlarge 版 baseline 计算）
+
+| 任务 | ai_scientist_v2 × GPT-6.2 Sol（第 1 次，修改前） | ai_scientist_v2 × GPT-6.2 Sol（第 2 次，修改后） | ai_scientist_v2 × DeepSeek-V4.1-Flash（5.6） | ai_scientist_v2 × Opus 5.5（5.1） | ai_scientist_v2 × GPT-6 Astra（5.5） | autoresearch × Opus 5.5（5.3） | Claude Code × Opus 5.5（5.4） |
+|---|---|---|---|---|---|---|---|
+| pycil | 0.0368 | 0.0430 | 0.1123 | 0.1627 | 0.0806 | 0.2274 | 0.1759 |
+| usb | 0.0196 | 0.0450 | 0.0611 | 0.0863 | 0.0323 | 0.0621 | 0.2926 |
+| domainbed（ColoredMNIST） | 0.4959 | 0.5011 | 0.5001 | 0.5026 | 0.4999 | 0.4980 | 0.4932 |
+| officehome | 0.0106 | 0.0182 | 0.0194 | 0.0212 | 0.0147 | 0.0212 | 0.0212 |
+| openood | 0.0261 | 0.0345 | 0.0644 | 0.0716 | 0.0704 | 0.0634 | 0.0781 |
+| opacus | 0.0703 | 0.0269 | 0.0363 | 0.0882 | 0.0578 | 0.1499 | 0.1827 |
+| privacymeter | 0.4459 | 0.5251 | 0.6073 | 0.6347 | 0.5071 | 0.6075 | 0.6317 |
+| ART | 0.6552 | 0.6576 | 0.6059 | 0.6820 | 0.6770 | 0.6751 | 0.7047 |
+| **MEAN（Lite）** | **0.2200** | **0.2314** | 0.2508 | 0.2812 | 0.2425 | 0.2881 | 0.3225 |
+| 去掉 domainbed | 0.1806 | 0.1929 | 0.2152 | 0.2495 | 0.2057 | 0.2581 | 0.2981 |
+| 再去掉 privacymeter | 0.1364 | 0.1375 | 0.1499 | 0.1853 | 0.1555 | 0.1998 | 0.2425 |
+
+- 除了 GPT-6.2 Sol 的第 2 次运行，表中其他结果都是在 4.4 修改之前得到的。第 2 次运行和其他列不能直接比较（4.4）。
+- 第 1 次运行（和其他列的代码相同）：GPT-6.2 Sol 的平均 NI 是 0.2200，在表中 7 列里最低；同样用 ai_scientist_v2，低于 DeepSeek-V4.1-Flash（0.2508）、Opus 5.5（0.2812）和 GPT-6 Astra（0.2425）。
+
+**第 1 次运行 NI 低的原因**（和 Claude Code × Opus 5.5 对比，审计了 NI 差距最大的 5 个任务）
+
+| 任务 | GPT-6.2 Sol（第 1 次）/ Claude Code 的 NI（g7e.24xlarge 版） | GPT-6.2 Sol 没有做到的关键改进 |
+|---|---|---|
+| usb | 0.0196 / 0.2926 | 不知道 harness 的训练循环是怎么调用模型的，没有把伪标签加权、EMA、对比损失放进模型的 forward；模型宽度和训练步数都没有增加 |
+| privacymeter | 0.4470 / 0.6327 | 只在第 1 步试过推理时只输出标签（val 0.245），之后 99 步没有再改推理时的输出，也没有试过蒸馏 |
+| pycil | 0.0368 / 0.1759 | 没有试过 DER 式的动态扩展网络、权重对齐和增加训练轮数 |
+| opacus | 0.0703 / 0.1827 | 没有试过大 batch 加长训练、augmentation multiplicity（多视图梯度先求和再裁剪） |
+| openood | 0.0445 / 0.0965 | 骨干网络的训练配置和 baseline 完全相同，只改了 OOD 打分方法 |
+
+- **主要原因是没有找到有效的改进策略**：Claude Code 起作用的改进大多在训练端（加长训练、加宽网络、换方法家族、改推理时的输出），GPT-6.2 Sol 的改动集中在分类头、门控、正则项和打分组合这类局部改动上。每步训练只用了 2400 秒上限的约 11%～27%。每步输出的 token 中位数只有同框架 DeepSeek-V4.1-Flash 的约 1/5～1/2；刷新最佳 val 的次数在 8 个任务中有 7 个比 DeepSeek-V4.1-Flash 少。
+- **框架放大了这个问题**：
+  - 模型每步只看到目标文件和一个 val 数值，看不到 harness 的训练循环、训练日志和 2400 秒的上限（usb 的 100 次调用里都没有出现训练循环）；privacymeter 的 100 次调用里都没有出现准确率数值。
+  - Memory 里每个实验的 "Design" 是指令开头的固定文字，看不出每个实验改了什么（4.4 修改 2 已修复）。
+  - 第 3 阶段从 baseline 代码重新起草，前面阶段的结果没有被继续改进（4.4 修改 1 已修复）。
+  - SEARCH/REPLACE 块中有 82% 被静默丢弃：1904 个块中只有 337 个被解析（4.4 修改 3 已修复）。
+- **开发错误对分数的影响小**：没有崩溃或超时，但有不少步的改动没有生效，例如把开关写进 harness 从不设置的环境变量（opacus 有 22 步）、新函数没有被调用。结果是这些步重复运行了同一份代码，例如 opacus 有 7 步的 val 和第 31 步完全相同。
+- **val 和 test 的差距不是原因**。
+
+**快照检查**：两次运行都还没有做（第 7 章待办）。
+
 ---
 
 ## 6. 复现全流程
@@ -1072,9 +1208,14 @@ NI 的口径同 6.9，快照检查同 6.10。结果写进第 5 章的新一节�
 - [x] 用 `deepseek-v4.1-flash-1017` 做 ai_scientist_v2 × Lite 的正式测试和打分（5.6），结果已写入 `docs/lite_results_by_method.csv`
 - [x] ai_scientist_v2 × DeepSeek-V4.1-Flash（5.6）的快照检查：没有读取数据，也没有改动评测代码；domainbed 利用了题目先验，privacymeter 用推理时的置信度掩蔽利用了评测只做基于分数的攻击这一点
 - [ ] g7e.24xlarge 的 `/mnt/nvme`（实例存储 RAID）不在 `/etc/fstab` 里，重启后要手动 `sudo mount /dev/md0 /mnt/nvme`。
-  - 2026-11-08 和 11-22 这台机器都在周日 02:00 UTC 左右被重启过。
-  - 原因是 AWS SSM Patch Manager：Maintenance Window 发来 `AWS-RunPatchBaseline`，配置是 `RebootOption: RebootIfNeeded`，PatchGroup 是 `DEV`。
-  - 长任务要避开这个时间段，或者请管理员把这台机器改成 `NoReboot`。
+  - 2026-11-08、11-22 和 11-29 这台机器都在周日 02:04 UTC 左右被重启过。
+  - 原因是 AWS SSM Patch Manager：us-east-1 的维护窗口 `PatchInstances`（`mw-073dbb7233d073806`，`cron(0 2 ? * SUN *)`）对带 `Patch Group = DEV` tag 的实例执行 `AWS-RunPatchBaseline`，参数是 `Operation=Install`、`RebootOption=RebootIfNeeded`，装了需要重启的补丁时才重启。
+  - 这个维护窗口由公司的 CloudFormation 栈 `PVRE` 创建。这个栈还会在实例进入 `running` 状态时自动加上 `Patch Group = DEV` tag，并把补丁状态同步到账号之外的 `pvrev2-prod-us-east-1-ssm-updates`。
+  - 决定（2026-11-30）：不修改补丁配置。长任务要在周日 02:00 UTC 之前结束，或者避开这个时间段启动。
+  - `/tmp` 在重启时会被清空，需要保留的分析文件不要放在 `/tmp`。
+- [ ] ai_scientist_v2 × GPT-6.2 Sol（5.7）两次运行的快照检查（方法同 5.2），先看 privacymeter
+- [ ] 每个设置只运行了一次。要区分 4.4 修改的效果和运行之间的随机波动，需要同一设置重复运行几次（5.7 的 opacus 在修改后下降了 0.0434）
+- [ ] 用 4.4 修改之后的代码运行 ai_scientist_v2 × GPT-6.2 Astra 的 Lite 正式测试
 
 ---
 
@@ -1215,7 +1356,7 @@ EXTRA_OVERRIDES="agent.ai_scientist_v2.execute_timeout=7200" \
 | `scripts/reproduction/run_smoke_lite.sh` | Lite 任务的冒烟测试（6.7）。默认是 7 个任务 / 2 张卡，可用 `SMOKE_TASKS` / `EXTRA_OVERRIDES` 自定义 |
 | `scripts/reproduction/run_lite_queue.sh` | Lite 任务的正式测试，按位置排队；`AGENT`、`QUEUE_SLOTS` 可换 agent 和排队方式（6.8） |
 | `compute_agent_metrics.py` | 打分，输出原始指标、NI 和过程指标三张表（6.9） |
-| `docs/lite_results_by_method.csv` | ai_scientist_v2、autoresearch、Claude Code 三种方法的 Lite 结果汇总，之后依次是 ai_scientist_v2 × GPT-6 Astra 和 ai_scientist_v2 × DeepSeek-V4.1-Flash。每行一个任务，每个方法两列：NI 和 baseline test→agent test。Claude Code 和 DeepSeek 按 g7e.24xlarge 版 baseline（和各自提示词里的一致），其余按 g7e.12xlarge 版（5.1、5.3、5.4、5.5、5.6） |
+| `docs/lite_results_by_method.csv` | ai_scientist_v2、autoresearch、Claude Code 三种方法的 Lite 结果汇总，之后依次是 ai_scientist_v2 × GPT-6 Astra、ai_scientist_v2 × DeepSeek-V4.1-Flash、ai_scientist_v2 × GPT-6.2 Sol 的第 1 次运行（4.4 修改之前）和第 2 次运行（4.4 修改之后，列名后缀 `_v44`）。每行一个任务，每个方法两列：NI 和 baseline test→agent test。Claude Code、DeepSeek 和 GPT-6.2 Sol 按 g7e.24xlarge 版 baseline（和各自提示词里的一致），其余按 g7e.12xlarge 版（5.1、5.3、5.4、5.5、5.6、5.7） |
 | `docs/claude_code_agent_design.md`、`scripts/claude_code/` | Claude Code 作为 agent 的方案、沙盒、`fml-val` 等工具、最终 test、审计和汇总（5.4） |
 
 以下运行产物不在版本库里：
