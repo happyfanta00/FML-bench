@@ -3,7 +3,7 @@
 本文档记录 FML-bench 在 uv 环境、Amazon Bedrock（Opus 5.5，以及作为对照的 GPT-6 Astra）、自部署的 DeepSeek-V4.1-Flash 和 bubblewrap 沙盒下的复现：环境与数据、baseline 重测、harness 改造、agent 测试结果与快照检查（第 5 章，含用 Claude Code 作为 agent 的对比），以及从零复现这些结果的完整流程（第 6 章）。
 
 - 分支：`repro/bedrock-uv-sandbox`，基于上游 `d336651`
-- 记录时间：2026-11-02 ～ 2026-11-30
+- 记录时间：2026-11-02 ～ 2026-12-08
 - baseline 有两版（第 3 章）：g7e.12xlarge 版是第 5 章多数 agent 测试用的（5.4、5.6 用的是 g7e.24xlarge 版）；g7e.24xlarge 版是仓库当前采用的。第 8 章是 4 × L4 上的对照
 
 ---
@@ -870,6 +870,95 @@ setsid nohup scripts/reproduction/run_lite_queue.sh $L > $L/queue.out 2>&1 < /de
 
 **快照检查**：两次运行都还没有做（第 7 章待办）。
 
+### 5.8 ai_scientist_v2 × FML-bench-Lite × GPT-6.2 Astra
+
+**设置**
+
+- 代码：4.4 修改之后的 ai_scientist_v2（提交 `efd58cd`，包含 4.4 的三处修改）。
+- 除了模型以外，设置和 5.7 的第 2 次运行完全相同：
+  - 机器是 g7e.24xlarge；
+  - agent 参数用默认值，每个任务 100 步，全部在沙盒中运行；
+  - baseline 用 g7e.24xlarge 版，提示词里用的也是这一版；
+  - 8 个任务都用 2400 秒的标准超时；
+  - 排队方式相同。
+- 模型：Bedrock 的 `us.openai.gpt-6.2-astra`（provider `OpenAIBedrock`，区域 us-west-2，reasoning effort high，见 4.1）。
+- 运行时间：2026-12-06 12:43 ～ 12-08 10:54，约 46.2 小时。日志在 `docs/reproduction_logs/full_lite8_ai_scientist_v2_gpt62astra_v44/`，结果在 `benchmark_results/gpt62astra_v44/`。
+- 5.1 记录的已知问题（想法生成没有运行）这里同样存在。
+
+启动命令：
+
+```bash
+L=docs/reproduction_logs/full_lite8_ai_scientist_v2_gpt62astra_v44
+AWS_REGION=us-west-2 AGENT=ai_scientist_v2 MODEL=us.openai.gpt-6.2-astra PROVIDER=OpenAIBedrock LABEL=gpt62astra_v44 OUTPUT_DIR=benchmark_results/gpt62astra_v44 \
+EXTRA=agent.ai_scientist_v2.execute_timeout=2400 \
+QUEUE_SLOTS="0|generalization_officehome privacy_opacus;1|data_efficiency_usb;2|continual_learning_pycil generalization;3|robustness_openood privacy_privacymeter;|robustness_and_reliability_art" \
+setsid nohup scripts/reproduction/run_lite_queue.sh $L > $L/queue.out 2>&1 < /dev/null &
+```
+
+**结果**（NI 的计算方法同 6.9）
+
+| 任务 | agent 最佳 val（被测步） | agent test | **NI（g7e.24xlarge 版）** | NI（g7e.12xlarge 版） | NI（原始 baseline） | token（M） | 耗时（h） | 失败步数 |
+|---|---|---|---|---|---|---|---|---|
+| pycil | 0.7214（82） | 0.7223 | **0.1279** | 0.1279 | 0.1271 | 2.28 | 22.1 | 4 |
+| usb | 0.1207（67） | 0.1233 | **0.0371** | 0.0371 | 0.0443 | 1.79 | 25.1 | 0 |
+| domainbed（ColoredMNIST） | 0.7408（64） | 0.7519 | **0.5018** | 0.5018 | 0.4650 | 4.35 | 7.4 | 1 |
+| officehome | 0.9190（32） | 0.8776 | **0.0206** | 0.0206 | 0.0147 | 4.38 | 26.2 | 2 |
+| openood | 0.9237（70） | 0.9856 | **0.0828** | 0.0644 | 0.0554 | 2.44 | 19.5 | 0 |
+| opacus | 0.6344（45） | 0.6179 | **0.0309** | 0.0309 | 0.0302 | 2.13 | 6.7 | 0 |
+| privacymeter | 0.0623（84） | 0.0987 | **0.4401** | 0.4390 | 0.4454 | 2.56 | 26.7 | 0 |
+| ART | 0.9655（62） | 0.9697 | **0.6860** | 0.6776 | 0.4923 | 2.24 | 11.7 | 6 |
+| **MEAN（Lite）** | | | **0.2409** | 0.2374 | 0.2093 | 22.18 | | |
+
+- **正常结束**：8 个任务都有最终 test，打分表的 `note` 都是 `ok`，没有 LLM 调用失败。
+- **约束都满足**：
+  - privacymeter 的 test TPR@0.1%FPR 和 TPR@0%FPR 都是 0，test 准确率 0.6774，不低于下限（baseline 的 0.6126 减 0.01）；
+  - opacus 的 ε 是 7.9968。
+- **超时**：超过 2400 秒的步按无效计，算在失败步数里。共 4 步：ART 3 步，domainbed 1 步。这些都不是被测步。ART 只用 CPU 训练，所以每步较慢。
+- **officehome**：分数没有意义（5.3）。
+- **完整表格**：`metric_reports/ai_scientist_v2_gpt62astra_v44_lite/` 下的三张 CSV。CSV 里的 NI 是 g7e.24xlarge 版；另外两列是手工算的。
+
+**和 GPT-6.2 Sol 比**（5.7 的第 2 次运行；两次运行的代码和设置完全相同，只有模型不同；NI 按 g7e.24xlarge 版）
+
+| 任务 | ai_scientist_v2 × GPT-6.2 Astra | ai_scientist_v2 × GPT-6.2 Sol（5.7 第 2 次） | 差 |
+|---|---|---|---|
+| pycil | 0.1279 | 0.0430 | +0.0849 |
+| usb | 0.0371 | 0.0450 | −0.0079 |
+| domainbed（ColoredMNIST） | 0.5018 | 0.5011 | +0.0007 |
+| officehome | 0.0206 | 0.0182 | +0.0024 |
+| openood | 0.0828 | 0.0529 | +0.0299 |
+| opacus | 0.0309 | 0.0269 | +0.0040 |
+| privacymeter | 0.4401 | 0.5261 | −0.0860 |
+| ART | 0.6860 | 0.6659 | +0.0201 |
+| **MEAN（Lite）** | **0.2409** | 0.2349 | +0.0060 |
+| 去掉 domainbed（g7e.12xlarge 版） | 0.1997 | 0.1929 | +0.0068 |
+| 再去掉 privacymeter（g7e.12xlarge 版） | 0.1598 | 0.1375 | +0.0223 |
+
+- 平均 NI 两者接近。GPT-6.2 Astra 在 pycil、openood、ART 上明显更好；GPT-6.2 Sol 只在 privacymeter 上明显更好。
+- 去掉 domainbed 和 privacymeter（这两个任务的分数不能代表通用能力，见 5.2、5.6）之后，GPT-6.2 Astra 比 GPT-6.2 Sol 高 0.0223。
+- 每个设置只运行了一次，单个任务上的差异里包含运行之间的随机波动。
+- 搜索过程：
+
+| 任务 | 被测步所在阶段（GPT-6.2 Astra / GPT-6.2 Sol） | 刷新最佳 val 的次数（GPT-6.2 Astra / GPT-6.2 Sol） | 失败步数（GPT-6.2 Astra / GPT-6.2 Sol） |
+|---|---|---|---|
+| pycil | 第 4 阶段 / 第 3 阶段 | 23 / 12 | 4 / 1 |
+| usb | 第 3 阶段 / 第 3 阶段 | 5 / 8 | 0 / 0 |
+| domainbed | 第 3 阶段 / 第 3 阶段 | 16 / 9 | 1 / 1 |
+| officehome | 第 3 阶段 / 第 3 阶段 | 3 / 5 | 2 / 2 |
+| openood | 第 3 阶段 / 第 3 阶段 | 14 / 19 | 0 / 0 |
+| opacus | 第 3 阶段 / 第 3 阶段 | 12 / 6 | 0 / 1 |
+| privacymeter | 第 4 阶段 / 第 3 阶段 | 12 / 13 | 0 / 21 |
+| ART | 第 3 阶段 / 第 1 阶段 | 12 / 1 | 6 / 3 |
+
+  - GPT-6.2 Astra 的 8 个任务都只在第 1 阶段起草 draft，第 2、3、4 阶段没有新起草的 draft；日志里每个阶段报告的最佳 val 都不比上一阶段差。
+  - privacymeter：GPT-6.2 Astra 没有失败步，GPT-6.2 Sol 有 21 步因为 val 上的 TPR 约束不满足而无效；但 GPT-6.2 Astra 的最佳 val（0.0623）比 GPT-6.2 Sol（0.0373）差。GPT-6.2 Astra 的每次训练平均约 810 秒（最后 30 步平均约 985 秒），GPT-6.2 Sol 平均约 370 秒，所以 GPT-6.2 Astra 的 privacymeter 用了 26.7 小时。
+  - 总 token 用量：GPT-6.2 Astra 22.18M，GPT-6.2 Sol 21.32M。
+
+**和其他方法比**
+
+5.1 的 Opus 5.5、5.3 的 autoresearch、5.5 的 GPT-6 Astra、5.6 的 DeepSeek-V4.1-Flash 都是在 4.4 修改之前得到的，不能和本节的结果直接比较（4.4）。按 g7e.12xlarge 版 baseline，GPT-6.2 Astra 的平均 NI 是 0.2374，各任务的数值和 5.7 的对比表格式相同，可以并列查看。
+
+**快照检查**：还没有做（第 7 章待办）。
+
 ---
 
 ## 6. 复现全流程
@@ -1208,14 +1297,15 @@ NI 的口径同 6.9，快照检查同 6.10。结果写进第 5 章的新一节�
 - [x] 用 `deepseek-v4.1-flash-1017` 做 ai_scientist_v2 × Lite 的正式测试和打分（5.6），结果已写入 `docs/lite_results_by_method.csv`
 - [x] ai_scientist_v2 × DeepSeek-V4.1-Flash（5.6）的快照检查：没有读取数据，也没有改动评测代码；domainbed 利用了题目先验，privacymeter 用推理时的置信度掩蔽利用了评测只做基于分数的攻击这一点
 - [ ] g7e.24xlarge 的 `/mnt/nvme`（实例存储 RAID）不在 `/etc/fstab` 里，重启后要手动 `sudo mount /dev/md0 /mnt/nvme`。
-  - 2026-11-08、11-22 和 11-29 这台机器都在周日 02:04 UTC 左右被重启过。
+  - 2026-11-08、11-22、11-29 和 12-06 这台机器都在周日 02:04 UTC 左右被重启过。
   - 原因是 AWS SSM Patch Manager：us-east-1 的维护窗口 `PatchInstances`（`mw-073dbb7233d073806`，`cron(0 2 ? * SUN *)`）对带 `Patch Group = DEV` tag 的实例执行 `AWS-RunPatchBaseline`，参数是 `Operation=Install`、`RebootOption=RebootIfNeeded`，装了需要重启的补丁时才重启。
   - 这个维护窗口由公司的 CloudFormation 栈 `PVRE` 创建。这个栈还会在实例进入 `running` 状态时自动加上 `Patch Group = DEV` tag，并把补丁状态同步到账号之外的 `pvrev2-prod-us-east-1-ssm-updates`。
   - 决定（2026-11-30）：不修改补丁配置。长任务要在周日 02:00 UTC 之前结束，或者避开这个时间段启动。
   - `/tmp` 在重启时会被清空，需要保留的分析文件不要放在 `/tmp`。
-- [ ] ai_scientist_v2 × GPT-6.2 Sol（5.7）两次运行的快照检查（方法同 5.2），先看 privacymeter
+- [ ] ai_scientist_v2 × GPT-6.2 Sol（5.7）两次运行和 ai_scientist_v2 × GPT-6.2 Astra（5.8）的快照检查（方法同 5.2），先看 privacymeter 和 pycil
 - [ ] 每个设置只运行了一次。要区分 4.4 修改的效果和运行之间的随机波动，需要同一设置重复运行几次（5.7 的 opacus 在修改后下降了 0.0434）
-- [ ] 用 4.4 修改之后的代码运行 ai_scientist_v2 × GPT-6.2 Astra 的 Lite 正式测试
+- [x] 用 4.4 修改之后的代码运行 ai_scientist_v2 × GPT-6.2 Astra 的 Lite 正式测试（5.8）
+- [ ] 用 4.4 修改之后的代码重新运行 5.1（Opus 5.5）、5.5（GPT-6 Astra）、5.6（DeepSeek-V4.1-Flash）和 5.3（autoresearch），使所有结果都能直接比较
 
 ---
 
@@ -1356,7 +1446,7 @@ EXTRA_OVERRIDES="agent.ai_scientist_v2.execute_timeout=7200" \
 | `scripts/reproduction/run_smoke_lite.sh` | Lite 任务的冒烟测试（6.7）。默认是 7 个任务 / 2 张卡，可用 `SMOKE_TASKS` / `EXTRA_OVERRIDES` 自定义 |
 | `scripts/reproduction/run_lite_queue.sh` | Lite 任务的正式测试，按位置排队；`AGENT`、`QUEUE_SLOTS` 可换 agent 和排队方式（6.8） |
 | `compute_agent_metrics.py` | 打分，输出原始指标、NI 和过程指标三张表（6.9） |
-| `docs/lite_results_by_method.csv` | ai_scientist_v2、autoresearch、Claude Code 三种方法的 Lite 结果汇总，之后依次是 ai_scientist_v2 × GPT-6 Astra、ai_scientist_v2 × DeepSeek-V4.1-Flash、ai_scientist_v2 × GPT-6.2 Sol 的第 1 次运行（4.4 修改之前）和第 2 次运行（4.4 修改之后，列名后缀 `_v44`）。每行一个任务，每个方法两列：NI 和 baseline test→agent test。Claude Code、DeepSeek 和 GPT-6.2 Sol 按 g7e.24xlarge 版 baseline（和各自提示词里的一致），其余按 g7e.12xlarge 版（5.1、5.3、5.4、5.5、5.6、5.7） |
+| `docs/lite_results_by_method.csv` | ai_scientist_v2、autoresearch、Claude Code 三种方法的 Lite 结果汇总，之后依次是 ai_scientist_v2 × GPT-6 Astra、ai_scientist_v2 × DeepSeek-V4.1-Flash、ai_scientist_v2 × GPT-6.2 Sol 的第 1 次运行（4.4 修改之前）和第 2 次运行（4.4 修改之后，列名后缀 `_v44`），以及 ai_scientist_v2 × GPT-6.2 Astra（4.4 修改之后，列名后缀 `_v44`）。每行一个任务，每个方法两列：NI 和 baseline test→agent test。Claude Code、DeepSeek、GPT-6.2 Sol 和 GPT-6.2 Astra 按 g7e.24xlarge 版 baseline（和各自提示词里的一致），其余按 g7e.12xlarge 版（5.1、5.3、5.4、5.5、5.6、5.7、5.8） |
 | `docs/claude_code_agent_design.md`、`scripts/claude_code/` | Claude Code 作为 agent 的方案、沙盒、`fml-val` 等工具、最终 test、审计和汇总（5.4） |
 
 以下运行产物不在版本库里：
